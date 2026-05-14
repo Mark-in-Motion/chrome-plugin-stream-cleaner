@@ -8,6 +8,7 @@
   const PLAYER_CLASS = "pom-player-root";
   const PLAYER_ANCESTOR_CLASS = "pom-player-ancestor";
   const HIDDEN_ATTR = "data-pom-hidden";
+  const MEDIA_SELECTOR = "video, iframe, embed, object";
 
   const state = {
     enabled: false,
@@ -88,6 +89,20 @@
     return rect.width > 20 && rect.height > 20;
   }
 
+  function isVisibleMediaElement(element) {
+    if (!isElementVisible(element)) {
+      return false;
+    }
+
+    const rect = element.getBoundingClientRect();
+    const viewportWidth = window.innerWidth || document.documentElement.clientWidth;
+    const viewportHeight = window.innerHeight || document.documentElement.clientHeight;
+    const offscreen = rect.right < 0 || rect.bottom < 0 || rect.left > viewportWidth || rect.top > viewportHeight;
+    const tooTiny = rect.width < 160 || rect.height < 90;
+
+    return !offscreen && !tooTiny;
+  }
+
   function viewportArea() {
     return Math.max(1, window.innerWidth * window.innerHeight);
   }
@@ -97,52 +112,105 @@
     return Math.max(0, rect.width) * Math.max(0, rect.height);
   }
 
-  function scoreCandidate(element) {
+  function scoreMediaElement(element) {
+    if (!(element instanceof HTMLElement) || !isVisibleMediaElement(element)) {
+      return -Infinity;
+    }
+
+    // Score actual media nodes first. This keeps generic player detection as the main path
+    // instead of depending on site-specific wrapper class names.
+    const rect = element.getBoundingClientRect();
+    const area = elementArea(element);
+    const areaRatio = area / viewportArea();
+    const aspectRatio = rect.width / Math.max(1, rect.height);
+    const hasPlayerName = hasTerm(element, playerTerms);
+    const nearTopPenalty = rect.bottom < window.innerHeight * 0.2 ? 600 : 0;
+    const centeredX = Math.abs((rect.left + rect.width / 2) - window.innerWidth / 2);
+
+    let score = area / 100;
+
+    if (hasPlayerName) {
+      score += 500;
+    }
+
+    if (aspectRatio >= 1.15 && aspectRatio <= 2.4) {
+      score += 600;
+    }
+
+    if (areaRatio > 0.05) {
+      score += 500;
+    }
+
+    if (element.tagName.toLowerCase() === "video") {
+      score += 300;
+    }
+
+    score -= centeredX / 8;
+    score -= nearTopPenalty;
+
+    return score;
+  }
+
+  function scorePreserveContainer(element, mediaElement) {
     if (!(element instanceof HTMLElement) || element === document.body || element === document.documentElement) {
       return -Infinity;
     }
 
-    if (!isElementVisible(element)) {
+    if (!isElementVisible(element) || !element.contains(mediaElement)) {
       return -Infinity;
     }
 
     const rect = element.getBoundingClientRect();
+    const mediaRect = mediaElement.getBoundingClientRect();
     const area = elementArea(element);
+    const mediaArea = elementArea(mediaElement);
     const areaRatio = area / viewportArea();
-    const mediaCount = element.querySelectorAll("video, iframe, embed, object").length;
+    const mediaCoverage = mediaArea / Math.max(1, area);
     const aspectRatio = rect.width / Math.max(1, rect.height);
+    const mediaCount = element.querySelectorAll(MEDIA_SELECTOR).length;
     const hasPlayerName = hasTerm(element, playerTerms);
     const hasNoisyName = hasTerm(element, noisyTerms);
     const isStreamEastVideoWrapper = element.matches(".se-video-content, .se-video-container, .se-player-wrapper");
     const isBroadStreamEastWrapper = element.matches(".se-video-chat-container, .se-container-wrapper, .se-main-container, main");
 
-    // A good root is large enough to contain the player, but not the full page shell.
-    let score = area / 1000;
-    score += mediaCount * 700;
+    // Preserve-parent scoring keeps enough wrapper for player controls/header while avoiding
+    // broad page layouts that also contain server rows, chat columns, or sidebars.
+    let score = area / 1200;
+    score += mediaCoverage * 1600;
 
     if (hasPlayerName) {
       score += 450;
     }
 
-    if (aspectRatio >= 1.15 && aspectRatio <= 2.4) {
+    if (aspectRatio >= 1.1 && aspectRatio <= 2.6) {
+      score += 350;
+    }
+
+    if (mediaCount === 1) {
+      score += 300;
+    } else if (mediaCount > 1) {
+      score -= mediaCount * 150;
+    }
+
+    if (areaRatio > 0.03 && areaRatio < 0.82) {
       score += 250;
     }
 
-    if (areaRatio > 0.02 && areaRatio < 0.78) {
-      score += 250;
-    }
-
-    if (areaRatio >= 0.9) {
+    if (areaRatio >= 0.9 || area > mediaArea * 3.5) {
       score -= 1800;
     }
 
-    if (hasNoisyName) {
-      score -= 250;
+    if (rect.width < mediaRect.width * 0.9 || rect.height < mediaRect.height * 0.9) {
+      score -= 800;
     }
 
-    // Prefer the StreamEast player wrappers over broader page wrappers that also contain chat/sidebar rows.
+    if (hasNoisyName) {
+      score -= 350;
+    }
+
+    // StreamEast-specific knowledge is only an enhancement after generic scoring.
     if (isStreamEastVideoWrapper) {
-      score += 1600;
+      score += 900;
     }
 
     if (isBroadStreamEastWrapper) {
@@ -152,15 +220,22 @@
     return score;
   }
 
-  function bestWrappedMediaRoot(mediaElement) {
+  function findMainMediaElement() {
+    return [...document.querySelectorAll(MEDIA_SELECTOR)]
+      .filter(isVisibleMediaElement)
+      .sort((a, b) => scoreMediaElement(b) - scoreMediaElement(a))[0] || null;
+  }
+
+  function findBestPreserveParent(mediaElement) {
     let best = mediaElement;
-    let bestScore = scoreCandidate(mediaElement);
+    let bestScore = scorePreserveContainer(mediaElement, mediaElement);
     let current = mediaElement.parentElement;
     let depth = 0;
 
-    // Walk several parents so wrapped iframe/video players keep their card header and controls.
+    // Walk upward from the selected media element and keep the highest scoring wrapper.
+    // This preserves useful player chrome without preserving the whole page layout.
     while (current && current !== document.body && depth < 7) {
-      const score = scoreCandidate(current);
+      const score = scorePreserveContainer(current, mediaElement);
       if (score > bestScore) {
         best = current;
         bestScore = score;
@@ -174,31 +249,8 @@
   }
 
   function findPlayerRoot() {
-    const candidates = new Set();
-
-    document.querySelectorAll("video, iframe, embed, object").forEach((media) => {
-      if (isElementVisible(media)) {
-        candidates.add(bestWrappedMediaRoot(media));
-      }
-    });
-
-    document.querySelectorAll("main, section, article, div").forEach((element) => {
-      if (!isElementVisible(element)) {
-        return;
-      }
-
-      const hasMedia = element.querySelector("video, iframe, embed, object");
-      const looksLikePlayer = hasTerm(element, playerTerms);
-      const rect = element.getBoundingClientRect();
-      const areaRatio = elementArea(element) / viewportArea();
-      const wideEnough = rect.width > 320 && rect.height > 180;
-
-      if ((hasMedia || looksLikePlayer) && wideEnough && areaRatio > 0.02 && areaRatio < 0.9) {
-        candidates.add(element);
-      }
-    });
-
-    return [...candidates].sort((a, b) => scoreCandidate(b) - scoreCandidate(a))[0] || null;
+    const mediaElement = findMainMediaElement();
+    return mediaElement ? findBestPreserveParent(mediaElement) : null;
   }
 
   function rememberAndHide(element) {
@@ -269,7 +321,7 @@
   }
 
   function markPlayerAncestors(playerRoot) {
-    // Tag the StreamEast layout wrappers so CSS can collapse flex/grid columns around the player.
+    // Tag the preserved path so CSS can collapse flex/grid page wrappers around the player.
     let current = playerRoot.parentElement;
     let depth = 0;
 
@@ -309,6 +361,28 @@
     }
   }
 
+  function hideNonPlayerSiblings(playerRoot) {
+    // Generic cleanup: keep only the body branch that contains the preserved player,
+    // then hide every sibling between that branch and the player root. This removes
+    // server rows, sidebars, ad blocks, overlays, and other page layout pieces even
+    // when their class names are unknown.
+    let current = playerRoot;
+
+    while (current && current.parentElement && current.parentElement !== document.documentElement) {
+      [...current.parentElement.children].forEach((sibling) => {
+        if (sibling !== current && sibling instanceof HTMLElement && !sibling.contains(playerRoot)) {
+          rememberAndHide(sibling);
+        }
+      });
+
+      if (current.parentElement === document.body) {
+        break;
+      }
+
+      current = current.parentElement;
+    }
+  }
+
   function cleanPage() {
     if (!state.enabled) {
       return;
@@ -325,10 +399,11 @@
     state.playerRoot = playerRoot;
     playerRoot.classList.add(PLAYER_CLASS);
     markPlayerAncestors(playerRoot);
+    hideNonPlayerSiblings(playerRoot);
     hideTargetedStreamEastNoise(playerRoot);
     hideRightSideSiblings(playerRoot);
 
-    // Hide top-level page sections that are not part of the detected player branch.
+    // Belt-and-suspenders body cleanup in case a mutation added new top-level nodes.
     [...document.body.children].forEach((child) => {
       if (!isInsideOrAncestorOfPlayer(child, playerRoot)) {
         rememberAndHide(child);
@@ -342,9 +417,10 @@
       }
     });
 
-    // Remove noisy rows inside the selected player card, but keep the media element and its ancestors.
+    // Extra targeted cleanup inside the preserved container only removes elements
+    // that look like page chrome and do not contain the actual media node.
     playerRoot.querySelectorAll("[class], [id], nav, aside, header, footer").forEach((element) => {
-      const containsMedia = Boolean(element.querySelector("video, iframe, embed, object"));
+      const containsMedia = Boolean(element.querySelector(MEDIA_SELECTOR));
 
       if (!containsMedia && isLikelyPageChrome(element)) {
         rememberAndHide(element);

@@ -2,6 +2,15 @@
 
 All notable changes to this project will be documented in this file.
 
+## [Unreleased]
+
+### Changed
+
+- Made generic visible media detection the primary Player Only Mode system.
+- Added media scoring based on visible size, area, viewport position, aspect ratio, and player-like signals.
+- Added preserve-parent scoring so the extension keeps the best player wrapper instead of relying on StreamEast-specific class names.
+- Strengthened generic cleanup so non-player body branches and layout siblings are hidden while Player Only Mode is enabled.
+
 ## [1.0.0] - 2026-05-14
 
 ### Added

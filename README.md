@@ -16,7 +16,8 @@ After: the local page layout is simplified into a clean video player area with t
 - Runs only on `https://v2.streameast.ga/*`.
 - One-click player only mode from the extension popup.
 - Reversible toggle that restores the original page without refreshing.
-- Detects likely player elements using `video`, `iframe`, `embed`, `object`, and wrapped media containers.
+- Detects the main player generically by scoring visible `video`, `iframe`, `embed`, and `object` elements by size, area, screen position, and media-player signals.
+- Preserves the best player parent container, then hides non-player siblings and page layout clutter around it.
 - Keeps the real player wrapper visible while hiding chat, sidebar columns, server selector rows, premium message rows, mobile alternate stream containers, and other surrounding page clutter.
 - Uses a `MutationObserver` to keep newly inserted clutter hidden while Player Only Mode is enabled.
 - Simple, readable source files with comments explaining the main logic.
