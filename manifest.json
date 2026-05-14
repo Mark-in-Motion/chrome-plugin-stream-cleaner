@@ -1,0 +1,20 @@
+{
+  "manifest_version": 3,
+  "name": "Player Only Mode",
+  "version": "1.0.0",
+  "description": "Clean v2.streameast.ga pages into a centered player-only layout.",
+  "action": {
+    "default_popup": "popup.html",
+    "default_title": "Player Only Mode"
+  },
+  "content_scripts": [
+    {
+      "matches": ["https://v2.streameast.ga/*"],
+      "js": ["content.js"],
+      "css": ["styles.css"],
+      "run_at": "document_idle"
+    }
+  ],
+  "permissions": ["activeTab"],
+  "host_permissions": ["https://v2.streameast.ga/*"]
+}
